@@ -77,6 +77,15 @@
   .ref-card .big{font-size:34px;font-weight:800}
   .ref-link{display:flex;gap:8px;margin-top:12px}
   .ref-link code{flex:1;background:rgba(255,255,255,.18);padding:10px;border-radius:10px;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  /* admin dashboard */
+  .tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 16px}
+  .tile{background:var(--card);border-radius:12px;padding:10px;animation:pop .3s ease both}
+  .tile b{display:block;font-size:20px}
+  .tile span{font-size:11px;color:var(--hint)}
+  .tile.hl b{color:var(--btn)}
+  .tile.bad b{color:var(--red)}
+  .dash-chart{background:var(--card);border-radius:var(--radius);margin:10px 16px;padding:12px}
+  .dash-chart canvas{width:100%!important;height:180px!important}
   /* skeleton shimmer */
   .sk{background:linear-gradient(90deg,var(--bg2) 25%,rgba(127,127,127,.18) 37%,var(--bg2) 63%);background-size:400% 100%;animation:sh 1.2s ease infinite;border-radius:var(--radius)}
   @keyframes sh{0%{background-position:100% 50%}100%{background-position:0 50%}}
@@ -159,11 +168,21 @@
   <h3>🏆 Top referrers</h3><div id="board"></div>
 </section>
 
+<!-- ADMIN (only visible to ADMIN_IDS) -->
+<section id="tab-admin" class="tab hidden">
+  <div class="section" style="display:flex;justify-content:space-between;align-items:center">
+    <h3 style="margin:10px 0">📊 Dashboard</h3>
+    <div style="display:flex;gap:6px" id="dashRange"></div>
+  </div>
+  <div id="dash"></div>
+</section>
+
 <nav>
   <button data-tab="deals" class="active"><span class="i">🔥</span>Deals</button>
   <button data-tab="search"><span class="i">🔍</span>Search</button>
   <button data-tab="alerts"><span class="i">🔔</span>Alerts</button>
   <button data-tab="refer"><span class="i">🎁</span>Refer</button>
+  <button data-tab="admin" class="hidden" id="adminTab"><span class="i">📊</span>Admin</button>
 </nav>
 
 <!-- PRODUCT PAGE -->
@@ -200,6 +219,8 @@ let ME = null, CHART = null, CURRENT = null;
 function toast(msg){ const t=$('#toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove('show'),2200); }
 
 async function api(path, opts = {}) {
+  if (!API && location.hostname.endsWith('github.io'))
+    throw new Error('Server address missing — set API_PUBLIC_URL in .env, restart the bot, then send /start again.');
   const headers = { 'Content-Type': 'application/json', 'ngrok-skip-browser-warning': '1' };
   if (tg?.initData) headers['X-Telegram-Init-Data'] = tg.initData;
   else path += (path.includes('?') ? '&' : '?') + 'uid=' + (qs.get('uid') || 1); // local dev only
@@ -250,6 +271,7 @@ function switchTab(tab) {
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
   haptic('soft');
   if (tab === 'alerts') loadAlerts();          // always fresh
+  else if (tab === 'admin') loadDashboard(DASH_DAYS);
   else if (!loaded[tab]) { loaded[tab] = true; ({ deals: () => loadDeals(qs.get('cat') || 'all'), refer: loadRefer, search: () => $('#q').focus() })[tab]?.(); }
 }
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => switchTab(b.dataset.tab));
@@ -419,6 +441,46 @@ async function removeAlert(id) {
   await api('/api/alerts/' + id, { method: 'DELETE' }); CURRENT.alert = null; renderProduct(CURRENT, '6m'); toast('Alert removed');
 }
 
+/* ---------- Admin dashboard ---------- */
+let DASH_DAYS = 30, DASH_CHARTS = [];
+async function loadDashboard(days) {
+  DASH_DAYS = days;
+  $('#dashRange').innerHTML = [7, 30, 90].map(d => `<button class="chip ${d === days ? 'active' : ''}" onclick="loadDashboard(${d})">${d}d</button>`).join('');
+  $('#dash').innerHTML = '<div class="sk" style="height:220px;margin:8px 16px"></div>'.repeat(2);
+  let d;
+  try { d = await api('/api/admin/stats?days=' + days); } catch (e) { $('#dash').innerHTML = `<div class="empty">⚠️ ${esc(e.message)}</div>`; return; }
+  const t = d.totals, n = x => Number(x || 0).toLocaleString('en-IN');
+  const tile = (v, label, cls = '') => `<div class="tile ${cls}"><b>${n(v)}</b><span>${label}</span></div>`;
+  $('#dash').innerHTML = `
+    <div class="section muted">👥 Users</div>
+    <div class="tiles">${tile(t.users, 'Total users', 'hl')}${tile(t.verified, 'Verified')}${tile(t.new_today, 'New today')}
+      ${tile(t.new_7d, 'New · 7d')}${tile(t.active_7d, 'Active · 7d')}${tile(t.referred_users, 'Via referral')}
+      ${tile(t.left_channel, 'Left channel', 'bad')}${tile(t.blocked, 'Blocked bot', 'bad')}${tile(t.digest_subscribers, 'Digest subs')}</div>
+    <div class="section muted">⚡ Activity · last 7 days</div>
+    <div class="tiles">${tile(t.active_alerts, 'Active alerts', 'hl')}${tile(t.tracked_products, 'Products tracked')}${tile(t.alert_sent_7d, 'Alerts sent')}
+      ${tile(t.link_7d, 'Links checked')}${tile(t.search_7d, 'Searches')}${tile(t.inline_share_7d, 'Inline shares')}
+      ${tile(t.digest_sent_7d, 'Digests sent')}${tile(t.joined_7d, 'Channel joins')}${tile(t.left_7d, 'Channel leaves', 'bad')}</div>
+    <div class="dash-chart"><b>📈 New users per day</b><canvas id="c1"></canvas></div>
+    <div class="dash-chart"><b>⚡ Daily activity</b><canvas id="c2"></canvas></div>
+    <div class="dash-chart"><b>🚪 Channel leaves per day</b><canvas id="c3"></canvas></div>`;
+  if (!window.Chart) return;
+  DASH_CHARTS.forEach(c => c.destroy()); DASH_CHARTS = [];
+  const labels = d.days.map(ts => new Date(ts * 1000).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }));
+  const hint = getComputedStyle(document.documentElement).getPropertyValue('--hint').trim() || '#888';
+  const btn = getComputedStyle(document.documentElement).getPropertyValue('--btn').trim() || '#3390ec';
+  const opts = legend => ({ responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+    plugins: { legend: { display: legend, labels: { color: hint, boxWidth: 10 } } },
+    scales: { x: { ticks: { color: hint, maxTicksLimit: 6, maxRotation: 0 }, grid: { display: false } },
+              y: { beginAtZero: true, ticks: { color: hint, precision: 0, maxTicksLimit: 5 }, grid: { color: 'rgba(127,127,127,.12)' } } } });
+  const s = d.series;
+  DASH_CHARTS.push(new Chart($('#c1'), { type: 'bar', data: { labels, datasets: [{ data: s.new_users, backgroundColor: btn, borderRadius: 4 }] }, options: opts(false) }));
+  DASH_CHARTS.push(new Chart($('#c2'), { type: 'line', data: { labels, datasets: [
+    { label: 'Alerts sent', data: s.alert_sent, borderColor: '#22c55e', tension: .3, pointRadius: 0, borderWidth: 2 },
+    { label: 'Links checked', data: s.link, borderColor: btn, tension: .3, pointRadius: 0, borderWidth: 2 },
+    { label: 'Searches', data: s.search, borderColor: '#f59e0b', tension: .3, pointRadius: 0, borderWidth: 2 }] }, options: opts(true) }));
+  DASH_CHARTS.push(new Chart($('#c3'), { type: 'bar', data: { labels, datasets: [{ data: s.left, backgroundColor: '#ef4444', borderRadius: 4 }] }, options: opts(false) }));
+}
+
 function showGate() {
   document.querySelectorAll('.tab').forEach(s => s.classList.add('hidden')); $('#gate').classList.remove('hidden');
   $('#gateJoin').onclick = () => { const u = ME?.channel_url; if (u) (u.includes('t.me') && tg?.openTelegramLink ? tg.openTelegramLink(u) : openLink(u)); };
@@ -428,9 +490,10 @@ function showGate() {
 (async function boot() {
   try { ME = await api('/api/me'); } catch (e) { $('#dealsGrid').innerHTML = `<div class="empty">⚠️ ${esc(e.message)}</div>`; return; }
   $('#hello').textContent = `Hi ${ME.first_name} 👋`; $('#pts').textContent = '⭐ ' + ME.points;
+  if (ME.is_admin) $('#adminTab').classList.remove('hidden');
   if (!ME.member) return showGate();
   const tab = qs.get('tab') || 'deals';
-  switchTab(['deals', 'search', 'alerts', 'refer'].includes(tab) ? tab : 'deals');
+  switchTab(['deals', 'search', 'alerts', 'refer'].concat(ME.is_admin ? ['admin'] : []).includes(tab) ? tab : 'deals');
   if (qs.get('pid')) openProduct(qs.get('pid'), null, qs.get('alert') === '1');
 })();
 </script>
