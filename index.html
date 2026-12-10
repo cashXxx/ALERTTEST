@@ -207,8 +207,11 @@ const qs = new URLSearchParams(location.search);
 // Where the bot's API lives. The bot adds ?api=<https tunnel> to every Mini App link,
 // so this works on GitHub Pages without editing. Falls back to same origin.
 const DEFAULT_API = '';   // optional: hard-code your API url here
-if (qs.get('api')) sessionStorage.setItem('api', qs.get('api'));
-const API = (qs.get('api') || sessionStorage.getItem('api') || DEFAULT_API).replace(/\/$/, '');
+// Remember the address on this device, so opening the app from a place without it
+// (bot profile "Open App", a shared link) still works.
+try { if (qs.get('api')) localStorage.setItem('api', qs.get('api')); } catch (e) {}
+const API = (qs.get('api') || (() => { try { return localStorage.getItem('api'); } catch (e) { return ''; } })()
+             || DEFAULT_API || '').replace(/\/$/, '');
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const inr = n => '₹' + Math.round(n).toLocaleString('en-IN');
@@ -220,13 +223,14 @@ function toast(msg){ const t=$('#toast'); t.textContent=msg; t.classList.add('sh
 
 async function api(path, opts = {}) {
   if (!API && location.hostname.endsWith('github.io'))
-    throw new Error('Server address missing — set API_PUBLIC_URL in .env, restart the bot, then send /start again.');
+    throw new Error('Please open the app with the 🛍 Deals button next to the message box in the bot chat (or send /start and tap a button).');
   const headers = { 'Content-Type': 'application/json', 'ngrok-skip-browser-warning': '1' };
   if (tg?.initData) headers['X-Telegram-Init-Data'] = tg.initData;
   else path += (path.includes('?') ? '&' : '?') + 'uid=' + (qs.get('uid') || 1); // local dev only
   let r;
   try { r = await fetch(API + path, { ...opts, headers }); }
-  catch (e) { throw new Error('Can’t reach the server. Send /start to the bot and open the app from the NEWEST message (old buttons stop working after a restart).'); }
+  catch (e) { try { if (!qs.get('api')) localStorage.removeItem('api'); } catch (_) {}
+              throw new Error('Can’t reach the server. Close the app and reopen it with the 🛍 Deals button next to the message box.'); }
   const data = await r.json().catch(() => ({}));
   if (r.status === 403 && data.error === 'not_member') { showGate(); throw new Error('not_member'); }
   if (!r.ok) throw new Error(data.message || data.error || 'Request failed');
