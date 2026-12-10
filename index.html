@@ -226,7 +226,7 @@ async function api(path, opts = {}) {
   else path += (path.includes('?') ? '&' : '?') + 'uid=' + (qs.get('uid') || 1); // local dev only
   let r;
   try { r = await fetch(API + path, { ...opts, headers }); }
-  catch (e) { throw new Error('Can’t reach the server. Is the bot running?'); }
+  catch (e) { throw new Error('Can’t reach the server. Send /start to the bot and open the app from the NEWEST message (old buttons stop working after a restart).'); }
   const data = await r.json().catch(() => ({}));
   if (r.status === 403 && data.error === 'not_member') { showGate(); throw new Error('not_member'); }
   if (!r.ok) throw new Error(data.message || data.error || 'Request failed');
